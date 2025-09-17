@@ -1,0 +1,111 @@
+`local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+local LocalData = require(ReplicatedStorage.Client.Framework.Services.LocalData)
+
+local RemoteContainer = ReplicatedStorage.Shared.Framework.Network.Remote
+local RemoteFunction = RemoteContainer.RemoteFunction
+local RemoteEvent = RemoteContainer.RemoteEvent
+
+local TARGET_ENCHANTS = {
+    { Id = "ultra-roller" },
+    { Id = "secret-hunter" }
+}
+local REROLL_CURRENCY = "Gems"
+local COOLDOWN_BETWEEN_REROLLS = 0.5
+
+local function findPetById(petId)
+    local playerData = LocalData:Get()
+    if not (playerData and playerData.Pets) then return nil end
+    for _, pet in ipairs(playerData.Pets) do
+        if pet and pet.Id == petId then return pet end
+    end
+    return nil
+end
+
+local function getFoundTargetEnchant(pet)
+    local enchants = pet.Enchants or {}
+    for i, currentEnchant in ipairs(enchants) do
+        for _, targetEnchant in ipairs(TARGET_ENCHANTS) do
+            if currentEnchant.Id == targetEnchant.Id then return targetEnchant, i end
+        end
+    end
+    return nil, nil
+end
+
+local function enchantShinyPet(petId)
+    local petData = findPetById(petId)
+    if not petData then return end
+    
+    local foundTarget, foundSlot
+    
+    while true do
+        local currentPet = findPetById(petId)
+        if not currentPet then warn("Lost access to pet data: " .. petId); return end
+        
+        foundTarget, foundSlot = getFoundTargetEnchant(currentPet)
+        if foundTarget then
+            break
+        end
+        
+        RemoteFunction:InvokeServer("RerollEnchants", petId, REROLL_CURRENCY)
+        task.wait(COOLDOWN_BETWEEN_REROLLS)
+    end
+
+    local neededTarget
+    for _, target in ipairs(TARGET_ENCHANTS) do
+        if target.Id ~= foundTarget.Id then neededTarget = target; break end
+    end
+    
+    if not neededTarget then return end
+    
+    local slotToReroll = (foundSlot == 1) and 2 or 1
+    
+    while true do
+        local currentPet = findPetById(petId)
+        if not currentPet then warn("Lost access to pet data: " .. petId); return end
+        
+        local enchantInSlot = (currentPet.Enchants or {})[slotToReroll]
+        
+        if enchantInSlot and enchantInSlot.Id == neededTarget.Id then
+            break
+        end
+        
+        RemoteEvent:FireServer("RerollEnchant", petId, slotToReroll)
+        task.wait(COOLDOWN_BETWEEN_REROLLS)
+    end
+end
+
+local function main()
+    if not LocalData:IsReady() then LocalData.DataReady:Wait() end
+    
+    local playerData = LocalData:Get()
+    local teamPetIds
+    local equippedTeamIndex
+    
+    repeat
+        task.wait(1)
+        equippedTeamIndex = playerData.TeamEquipped
+        if equippedTeamIndex then
+            local equippedTeam = playerData.Teams and playerData.Teams[equippedTeamIndex]
+            if equippedTeam and equippedTeam.Pets and #equippedTeam.Pets > 0 then
+                teamPetIds = equippedTeam.Pets
+            end
+        end
+    until teamPetIds
+    
+    for i, petId in ipairs(teamPetIds) do
+        local petData = findPetById(petId)
+        if petData and petData.Shiny then
+            enchantShinyPet(petId)
+        end
+        
+        if i < #teamPetIds then
+            task.wait(2)
+        end
+    end
+end
+
+if not LocalPlayer.Character then LocalPlayer.CharacterAdded:Wait() end
+task.spawn(main)`
